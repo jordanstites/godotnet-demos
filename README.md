@@ -9,15 +9,23 @@ communication style the library supports.
 
 | Demo | What it shows | Library APIs |
 |---|---|---|
-| Auth | Connection state machine + auto-reconnect | `connect_to_server`, `state_changed`, `set_auto_reconnect` |
-| Chat | Global text chat | `send_reliable` + server `BroadcastTCP` |
-| Shop | RPC request/response with await + error envelope | `rpc_call`, server `rpc.Register[Req, Resp]` |
-| Pong | 2-player real-time game | `send_unreliable`, server `OnTick` + `BroadcastUDP`, `BroadcastTCP` for goals |
-| Ticker | Topic-filtered server push | Custom `SubscribeTopic` messages backed by server `sub.Manager` |
+| Auth | Connection state machine + auto-reconnect with backoff + force-disconnect | `connect_to_server`, `state_changed`, `set_auto_reconnect`, `DisconnectCode` |
+| Chat | Global text chat with server-attested usernames | `send_reliable` + server `BroadcastTCP`; server reads username from `Session.UserData` seeded by `OnAuth` |
+| Shop | RPC request/response with await + typed error envelope | `rpc_call` (await), server `rpc.Register[Req, Resp]`, `RpcErrorCode` branching for TIMEOUT / SERVER_ERROR / DISCONNECTED |
+| Pong | 2-player real-time game mixing reliable + unreliable wire types | UDP `send_unreliable` for paddle input, UDP `BroadcastUDP` for per-tick state, TCP `BroadcastTCP` for goals, TCP `send_reliable` for serve (one-shot) |
+| Ticker | Topic-filtered server push | Custom `SubscribeTopic` / `UnsubscribeTopic` messages backed by server `sub.Manager`; per-symbol fan-out so unticked checkboxes see zero traffic |
 
 Each demo's `.gd` is self-contained and reads top-to-bottom. The
 shared connection UI lives in [demo_header.gd](scripts/demo_header.gd)
 so individual demos don't repeat that boilerplate.
+
+### Pong specifics
+
+- **Controls:** LEFT player = W/S, RIGHT player = ↑/↓, **SPACE = serve.**
+- **Slots:** the first two connected players get LEFT and RIGHT paddles; everyone after is a spectator (header shows the assigned slot).
+- **Serve:** after every goal, the ball pins to whoever got scored on. They press SPACE to launch it toward the scorer. The serve press is `send_reliable` (TCP) — a single missed packet can't cost the game.
+- **Auto-pause:** the ball simulation only runs while both paddle slots are occupied. A solo player sees a frozen arena until a second player joins.
+- **Auto-reset:** every time the arena fills (both paddles taken), score resets to 0:0 and LEFT serves. New session = fresh match.
 
 ## One-time setup
 
@@ -32,17 +40,33 @@ make sync-plugin
 
 ### 2. godobuf (GDScript protobuf generator)
 
-The demos use [godobuf](https://github.com/oniksan/godobuf) to
-generate `proto-gd/game_pb.gd` from
-[proto/game.proto](proto/game.proto).
+The demos use [godobuf](https://github.com/oniksan/godobuf) — a
+Godot 4 plugin that compiles `.proto` files into GDScript classes —
+to generate `proto-gd/game_pb.gd` from [proto/game.proto](proto/game.proto).
 
-1. Clone or download oniksan/godobuf.
-2. Copy its `addons/protobuf/` into this project's `addons/` folder.
+1. Clone or download [oniksan/godobuf](https://github.com/oniksan/godobuf).
+2. Copy its `addons/protobuf/` directory into this project's `addons/` folder.
 3. Open this project in Godot 4.6. Project → Project Settings → Plugins → enable **protobuf**.
-4. Project → Tools → Godobuf. Input: `res://proto/game.proto`. Output: `res://proto-gd/game_pb.gd`. Click Generate.
+4. Project → Tools → **Godobuf** tab → **Single file conversion**:
+   - Input protobuf file: `res://proto/game.proto`
+   - Output GDScript file: `res://proto-gd/game_pb.gd`
+   - Leave all Compile options OFF (the default class name `GamePb` is what the demos preload).
+   - Click **Compile single file**.
 
-(The generated file is gitignored; regenerate whenever you change
-`game.proto`.)
+The generated file is gitignored; **rerun the compile any time you
+edit `game.proto`** (any new messages or oneof variants are otherwise
+invisible to the client).
+
+**Naming gotchas to know about:**
+
+- Enum values get the common prefix stripped. So `PONG_SLOT_LEFT` in `.proto` becomes `GamePb.PongSlot.LEFT` in GDScript — the integer is unchanged so wire-format compatibility with the Go server (which keeps the full name) is preserved.
+- Oneof fields use `new_<field>()` (creates + activates the variant, returns inner), NOT `set_<field>(inner)`. So:
+  ```gdscript
+  # Wrong: cm.set_chat(chat_msg)
+  var cm := GamePb.ClientMessage.new()
+  var chat := cm.new_chat()    # creates + activates
+  chat.set_body("hello")
+  ```
 
 ### 3. Go toolchain for the server
 
