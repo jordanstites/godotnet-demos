@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://b1demohdr0001"]
+
+[ext_resource type="Script" path="res://scripts/demo_header.gd" id="1_header"]
+
+[node name="DemoHeader" type="PanelContainer"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 80.0
+grow_horizontal = 2
+script = ExtResource("1_header")

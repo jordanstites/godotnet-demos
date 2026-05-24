@@ -1,0 +1,12 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Godobuf-generated GDScript (regenerate via Project → Tools → Godobuf)
+/proto-gd/
+
+# Locally-installed godobuf addon — user installs separately per README
+/addons/protobuf/
+
+# Server build artifacts
+/server/bin/

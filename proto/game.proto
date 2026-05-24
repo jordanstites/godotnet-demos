@@ -1,0 +1,167 @@
+syntax = "proto3";
+
+package godotnet.demos;
+
+option go_package = "github.com/jordanstites/godotnet-demos/server/pb;pb";
+
+// Single canonical schema for every demo in this project.
+// Sections below are grouped per demo so a reader can jump to the
+// one they're learning about. Top-level oneof wrappers
+// (ClientMessage / ServerMessage / RpcRequest) live at the bottom.
+
+// ===== Auth (used by every demo) =====================================
+
+// Sent in Login.credentials. Server's OnAuth callback unmarshals into
+// this and stashes username + starting state on Session.UserData.
+message Credentials {
+  string username = 1;
+  string token    = 2;
+}
+
+// ===== Chat demo =====================================================
+
+// Client → server. Player typed a message in the chat input.
+message ChatMessage {
+  string body = 1;
+}
+
+// Server → all clients. The server tags from_username from session
+// state (set by OnAuth) — never from a client-attested field.
+message ChatBroadcast {
+  string from_username = 1;
+  string body          = 2;
+}
+
+// ===== Pong demo =====================================================
+
+enum PongSlot {
+  PONG_SLOT_UNSPECIFIED = 0;
+  PONG_SLOT_SPECTATOR   = 1;
+  PONG_SLOT_LEFT        = 2;
+  PONG_SLOT_RIGHT       = 3;
+}
+
+// Client → server every frame. y_velocity in normalized units
+// (-1 .. +1). Server clamps the paddle to the arena.
+message PaddleInput {
+  float y_velocity = 1;
+}
+
+// Server → client once on session-ready. Tells this client which
+// paddle (if any) it owns.
+message PongAssigned {
+  PongSlot slot = 1;
+}
+
+// Server → all clients every tick, over UDP. Authoritative world.
+// serving_slot is UNSPECIFIED when the ball is in play. When set to
+// LEFT or RIGHT, the ball is pinned to that paddle and stays still
+// until the serving player sends PongServe.
+message PongState {
+  float left_paddle_y    = 1;
+  float right_paddle_y   = 2;
+  float ball_x           = 3;
+  float ball_y           = 4;
+  uint32 left_score      = 5;
+  uint32 right_score     = 6;
+  PongSlot serving_slot  = 7;
+}
+
+// Server → all clients over TCP whenever a goal scores. Reliable
+// because the UI score readout cannot afford to miss this event.
+message PongScore {
+  uint32 left  = 1;
+  uint32 right = 2;
+}
+
+// Client → server (TCP, reliable). Launches the ball when the
+// sending player holds the serve. Empty body — the player ID comes
+// from the session and the server validates against servingSlot.
+// This is the demo's example of a "one-shot reliable action" paired
+// with the continuous UDP PaddleInput stream.
+message PongServe {
+}
+
+// ===== Stock ticker demo (uses godotnet/sub) =========================
+
+// Client → server. Subscribe / unsubscribe the player from a topic
+// the server knows about (e.g. "stock:AAPL"). Sent reliably so the
+// server's subscriber set is always consistent with the client's UI.
+message SubscribeTopic {
+  string topic = 1;
+}
+message UnsubscribeTopic {
+  string topic = 1;
+}
+
+// Server → subscribed clients over UDP. One per stock symbol per
+// price-update tick.
+message StockTick {
+  string symbol     = 1;
+  double price      = 2;
+  double change_pct = 3;
+}
+
+// ===== Shop demo (uses godotnet/rpc) =================================
+
+message Item {
+  uint32 id    = 1;
+  string name  = 2;
+  uint32 price = 3;
+}
+
+// RPC: list everything you can buy + your current gold.
+message ListItems {
+}
+message ListItemsResponse {
+  repeated Item items = 1;
+  uint32 gold         = 2;
+}
+
+// RPC: attempt to purchase. On insufficient gold or unknown item,
+// the handler returns an error — the library wraps it in
+// RpcResponse{ok=false, error_message=...} and the client surfaces
+// it via the result Dictionary's error_message field.
+message BuyItem {
+  uint32 item_id = 1;
+}
+message BuyItemResponse {
+  uint32 new_gold = 1;
+  Item   item     = 2;
+}
+
+// ===== Top-level wrappers ===========================================
+
+// Every game-plane frame from the client. Add a new field per
+// new message type as you add demos / features.
+message ClientMessage {
+  oneof body {
+    ChatMessage      chat              = 1;
+    PaddleInput      paddle_input      = 2;
+    SubscribeTopic   subscribe_topic   = 3;
+    UnsubscribeTopic unsubscribe_topic = 4;
+    PongServe        pong_serve        = 5;
+  }
+}
+
+// Every game-plane frame from the server.
+message ServerMessage {
+  oneof body {
+    ChatBroadcast chat_broadcast = 1;
+    PongAssigned  pong_assigned  = 2;
+    PongState     pong_state     = 3;
+    PongScore     pong_score     = 4;
+    StockTick     stock_tick     = 5;
+  }
+}
+
+// Every inbound RPC request. The library extracts the populated
+// oneof body and dispatches by its protobuf full-name. Responses are
+// bare messages (no envelope) — the client pairs them with request
+// types at the schema level.
+message RpcRequest {
+  oneof body {
+    ListItems list_items = 1;
+    BuyItem   buy_item   = 2;
+  }
+}
